@@ -140,8 +140,6 @@
     <div class="row"><div>zram algorithm</div>
       <select data-k="ZRAM_ALGO"><option>lz4</option><option>lzo-rle</option><option>zstd</option></select></div>
   </div>
-  <button id="save-set">Save settings</button>
-  <div style="height:10px"></div>
   <button class="ghost" id="reset-set">Restore defaults</button>
 </section>
 
@@ -287,9 +285,10 @@ async function save(c) {
   // Every value is a number or one of the fixed <select> options, so it is safe inside single quotes.
   const lines = Object.entries(c).filter(([k, v]) => /^[A-Z_]+$/.test(k) && /^[a-z0-9-]+$/.test(v)).map(([k, v]) => `'${k}=${v}'`);
   const r = await exec(`printf '%s\\n' '# Equinox Tune settings (written by the WebUI)' ${lines.join(' ')} > ${D}/config.sh`);
-  toast(r.errno ? 'Save failed' : 'Saved. Applies within a few seconds');
+  toast(r.errno ? 'Save failed: ' + (r.stderr || r.errno) : 'Saved. Applies within a few seconds');
 }
-$('save-set').onclick = () => save(collect());
+// Every change saves at once; number fields fire "change" when editing ends.
+document.querySelectorAll('#p-set [data-k]').forEach(el => el.addEventListener('change', () => save(collect())));
 $('reset-set').onclick = async () => { fill(DEFAULTS); await save(collect()); };
 
 // Log
