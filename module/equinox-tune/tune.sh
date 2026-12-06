@@ -58,20 +58,17 @@ decide() {
   echo $s
 }
 
-# Package of the foreground game, empty if none. HyperOS keeps a game's main process in the
-# /background cpuset with oom_score_adj 700 even while it is the resumed activity (seen with
-# Mobile Legends, 7 Dec 2026), so neither marker works. ActivityManager is asked instead, but
-# only while a listed game has a running process; otherwise this costs a few pidof calls.
+# Package of the foreground game, empty if none. Mobile Legends renders in a sub-process
+# (com.mobile.legends:UnityKillsMe) that sits in the top-app cpuset only while on screen; its main
+# process stays in /background. So any top-app process named "<game>" or "<game>:*" counts.
+# Shell builtins only: polling dumpsys every 3 s held the ActivityManager lock ~70 ms each time
+# and caused periodic frame drops in game (7 Dec 2026).
 fg_game() {
   [ -s $GAMES ] || return
-  running=""
-  while read -r g; do
-    [ -n "$g" ] && pidof "$g" >/dev/null && running="$running $g"
-  done < $GAMES
-  [ -n "$running" ] || return
-  top=$(dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity | sed 's/.* u0 \([^/ ]*\)\/.*/\1/')
-  for g in $running; do
-    [ "$g" = "$top" ] && { echo "$g"; return; }
+  gl=" $(echo $(cat $GAMES)) "
+  for p in $(cat /dev/cpuset/top-app/cgroup.procs 2>/dev/null); do
+    c=""; read -r c < /proc/$p/cmdline 2>/dev/null; c=${c%%:*}
+    [ -n "$c" ] && case "$gl" in *" $c "*) echo "$c"; return ;; esac
   done
 }
 
