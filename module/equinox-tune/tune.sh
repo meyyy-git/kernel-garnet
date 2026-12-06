@@ -28,7 +28,7 @@ clamp() {
 }
 
 load_cfg() {
-  BOOST=1 THERMAL=1 TOUCH=1 IO=1 ZRAM=1 TOAST=1 UCLAMP_MIN=10
+  BOOST=1 THERMAL=1 TOUCH=1 IO=1 ZRAM=1 TOAST=1 UCLAMP_MIN=10 NOLIMIT=0 CHARGE_NOLIMIT=0
   WARM_BATT=440 WARM_BOARD=49000 HOT_BATT=470 HOT_BOARD=53000
   BIG_CAP=1900800 GPU_CAP=3 IO_SCHED=adios
   [ -f $CFG ] && . $CFG
@@ -47,8 +47,15 @@ load_cfg() {
 # decide <game 0/1> <plugged 0/1> <batt deci-C> <board milli-C> <tier>  -> new tier
 #   0 cool (mi_thermald off, full speed), 1 warm (off, capped), 2 hot (mi_thermald on),
 #   9 normal (not gaming or charging: mi_thermald on). Hysteresis 1.5 C on the way down.
+#   CHARGE_NOLIMIT=1 treats charging like battery. NOLIMIT=1 skips warm/hot and keeps only an
+#   emergency: battery 50.0 C hands back to mi_thermald until it is below 47.0 C.
 decide() {
+  [ "$CHARGE_NOLIMIT" = 1 ] && set -- "$1" 0 "$3" "$4" "$5"
   if [ "$1" != 1 ] || [ "$2" = 1 ]; then echo 9; return; fi
+  if [ "$NOLIMIT" = 1 ]; then
+    if [ "$3" -ge 500 ] || { [ "$5" = 2 ] && [ "$3" -ge 470 ]; }; then echo 2; else echo 0; fi
+    return
+  fi
   s=$5; [ "$s" = 9 ] && s=0
   if [ "$3" -ge "$HOT_BATT" ] || [ "$4" -ge "$HOT_BOARD" ]; then s=2
   elif [ "$s" = 2 ] && { [ "$3" -ge $((HOT_BATT - 15)) ] || [ "$4" -ge $((HOT_BOARD - 1500)) ]; }; then s=2
@@ -171,6 +178,9 @@ main() {
       s=9
     fi
 
+    # No limit: log temperatures about once a minute so the session peak is on record.
+    [ "$NOLIMIT" = 1 ] && [ -n "$game" ] && [ $((n % 20)) = 0 ] && log "nolimit: battery=$bt board=$bd charging=$plugged"
+
     if [ "$s" != "$tier" ]; then
       case $s in
         0|1)
@@ -201,6 +211,8 @@ main() {
       echo "gpu_mhz=$(($(cat /sys/class/kgsl/kgsl-3d0/gpuclk) / 1000000))"
       echo "uclamp=$(cat $UCLAMP 2>/dev/null)"
       echo "thermald=$(getprop init.svc.mi_thermald)"
+      echo "nolimit=$NOLIMIT"
+      echo "charge_nolimit=$CHARGE_NOLIMIT"
       echo "conflicts=$conf"
       echo "updated=$(date +%H:%M:%S)"
     } > $ST.tmp && mv -f $ST.tmp $ST
@@ -231,7 +243,7 @@ stop)
   log "stopped"
   ;;
 test)
-  WARM_BATT=440 WARM_BOARD=49000 HOT_BATT=470 HOT_BOARD=53000
+  WARM_BATT=440 WARM_BOARD=49000 HOT_BATT=470 HOT_BOARD=53000 NOLIMIT=0 CHARGE_NOLIMIT=0
   t() { r=$(decide $1 $2 $3 $4 $5); [ "$r" = "$6" ] && echo "ok   decide $*" || { echo "FAIL decide $* -> $r"; fail=1; }; }
   t 0 0 400 44000 0 9   # not gaming
   t 1 1 400 44000 0 9   # charging
@@ -244,6 +256,17 @@ test)
   t 1 0 400 53000 1 2   # board 53 -> hot
   t 1 0 460 46000 2 2   # 46.0: still hot (hysteresis)
   t 1 0 450 46000 2 1   # 45.0 -> back to warm
+  CHARGE_NOLIMIT=1
+  t 1 1 400 44000 9 0   # charging treated as battery: cool
+  t 1 1 450 44000 0 1   # charging, 45.0 -> warm
+  t 0 1 400 44000 0 9   # not gaming: still normal
+  NOLIMIT=1
+  t 1 1 490 54000 1 0   # no limit: 49.0 / board 54 stays full speed
+  t 1 0 500 46000 0 2   # emergency at battery 50.0
+  t 1 0 480 46000 2 2   # 48.0: emergency holds
+  t 1 0 465 46000 2 0   # 46.5 -> full speed again
+  CHARGE_NOLIMIT=0
+  t 1 1 400 44000 0 9   # no limit alone still hands charging to mi_thermald
   c() { r=$(clamp "$1" "$2" "$3" "$4"); [ "$r" = "$5" ] && echo "ok   clamp $*" || { echo "FAIL clamp $* -> $r"; fail=1; }; }
   c 500 380 460 440 460
   c 300 380 460 440 380

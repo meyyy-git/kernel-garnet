@@ -7,6 +7,10 @@ IO=1
 ZRAM=1
 # Toast "game mode on" when a listed game opens
 TOAST=1
+# No limit while gaming: skip warm/hot tiers; only battery 50 C hands back to mi_thermald
+NOLIMIT=0
+# Charging without limit: while gaming, treat charging like battery instead of handing over to mi_thermald
+CHARGE_NOLIMIT=0
 # Game profile: minimum CPU utilisation clamp for the top app, percent (0-30)
 UCLAMP_MIN=10
 # Thermal tiers. Battery in deci-C (440 = 44.0 C), board in milli-C (49000 = 49 C)
