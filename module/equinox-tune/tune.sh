@@ -6,6 +6,7 @@
 D=/data/adb/equinox_tune
 CFG=$D/config.sh
 GAMES=$D/games.txt
+LABELS=$D/labels.txt
 LOG=$D/tune.log
 ST=/dev/equinox_tune.status
 PID=/dev/equinox_tune.pid
@@ -27,7 +28,7 @@ clamp() {
 }
 
 load_cfg() {
-  BOOST=1 THERMAL=1 TOUCH=1 IO=1 ZRAM=1 UCLAMP_MIN=10
+  BOOST=1 THERMAL=1 TOUCH=1 IO=1 ZRAM=1 TOAST=1 UCLAMP_MIN=10
   WARM_BATT=440 WARM_BOARD=49000 HOT_BATT=470 HOT_BOARD=53000
   BIG_CAP=1900800 GPU_CAP=3 IO_SCHED=adios
   [ -f $CFG ] && . $CFG
@@ -57,17 +58,21 @@ decide() {
   echo $s
 }
 
-# Package of the foreground game, empty if none. ActivityManager gives the top activity's process
-# oom_score_adj 0; no binder call every few seconds. (The top-app cgroup is not reliable here:
-# HyperOS left Mobile Legends' main process in /background while it was on screen.)
+# Package of the foreground game, empty if none. HyperOS keeps a game's main process in the
+# /background cpuset with oom_score_adj 700 even while it is the resumed activity (seen with
+# Mobile Legends, 7 Dec 2026), so neither marker works. ActivityManager is asked instead, but
+# only while a listed game has a running process; otherwise this costs a few pidof calls.
 fg_game() {
   [ -s $GAMES ] || return
+  running=""
   while read -r g; do
-    [ -n "$g" ] || continue
-    for p in $(pidof "$g"); do
-      [ "$(cat /proc/$p/oom_score_adj 2>/dev/null)" = 0 ] && { echo "$g"; return; }
-    done
+    [ -n "$g" ] && pidof "$g" >/dev/null && running="$running $g"
   done < $GAMES
+  [ -n "$running" ] || return
+  top=$(dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity | sed 's/.* u0 \([^/ ]*\)\/.*/\1/')
+  for g in $running; do
+    [ "$g" = "$top" ] && { echo "$g"; return; }
+  done
 }
 
 limits() {  # limits <policy4 max kHz> <gpu max_pwrlevel>
@@ -97,6 +102,25 @@ io_tune() {
   done
 }
 
+# Rescue Party (Android's recovery after repeated system crashes) can reset these two flags.
+# This ROM has no setup wizard, so with them at 0 the launcher waits for one forever and the
+# screen stays black (happened 6 Dec 2026 after a Treat Wheel crash loop).
+guard_setup() {
+  [ "$(settings get global device_provisioned)" = 1 ] || {
+    settings put global device_provisioned 1; log "guard: device_provisioned was reset, restored to 1"; }
+  [ "$(settings get secure user_setup_complete)" = 1 ] || {
+    settings put secure user_setup_complete 1; log "guard: user_setup_complete was reset, restored to 1"; }
+}
+
+label_of() {  # app name saved by the WebUI, package name if unknown
+  l=$(grep -m1 "^$1=" $LABELS 2>/dev/null | cut -d= -f2-)
+  echo "${l:-$1}"
+}
+
+toast() {  # needs the id.equinox.tune helper app; a root shell cannot draw toasts itself
+  am broadcast -f 32 -a id.equinox.tune.TOAST -n id.equinox.tune/.ToastReceiver --es text "$1" >/dev/null 2>&1
+}
+
 # Another thermal controller is running: the old service.d script or Encore. Fighting it would
 # flip limits back and forth, so the matching part of Equinox Tune stays idle and says why.
 conflicts() {
@@ -108,6 +132,7 @@ conflicts() {
 
 main() {
   until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done
+  guard_setup
   load_cfg
   FULL=$(cat $P4/cpuinfo_max_freq)
   log "start: $(grep -c . $GAMES 2>/dev/null) games, boost=$BOOST thermal=$THERMAL touch=$TOUCH io=$IO"
@@ -120,11 +145,13 @@ main() {
     n=$((n + 1))
     # Touch: vendor init sometimes rewrites the IRQ affinity minutes after boot.
     [ "$TOUCH" = 1 ] && { [ $n -le 60 ] || [ $((n % 20)) = 0 ]; } && touch_tune
+    [ $((n % 100)) = 0 ] && guard_setup  # every ~5 min
 
     g=$(fg_game)
     if [ "$g" != "$game" ]; then
       if [ -n "$g" ]; then
         log "game: $g"
+        [ "$TOAST" = 1 ] && toast "Equinox Tune · game mode on: $(label_of "$g")"
         if [ "$BOOST" = 1 ] && [ -w $UCLAMP ] && ! echo "$conf" | grep -q encore; then
           uc_saved=$(cat $UCLAMP); echo "$uc_saved" > $UC_SAVE; echo "$UCLAMP_MIN" > $UCLAMP
         fi
@@ -166,6 +193,7 @@ main() {
 
     {
       echo "game=$game"
+      echo "game_label=$([ -n "$game" ] && label_of "$game")"
       echo "tier=$tier"
       echo "battery=$bt"
       echo "board=$bd"

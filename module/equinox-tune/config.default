@@ -5,6 +5,8 @@ THERMAL=1
 TOUCH=1
 IO=1
 ZRAM=1
+# Toast "game mode on" when a listed game opens
+TOAST=1
 # Game profile: minimum CPU utilisation clamp for the top app, percent (0-30)
 UCLAMP_MIN=10
 # Thermal tiers. Battery in deci-C (440 = 44.0 C), board in milli-C (49000 = 49 C)

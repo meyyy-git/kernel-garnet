@@ -34,6 +34,13 @@ if [ -f /data/adb/service.d/zixine_thermal.sh ]; then
   ui_print "  ! otherwise Equinox Tune leaves thermal control to it."
 fi
 
+# Helper app that draws the "game mode on" toast (no launcher icon).
+if pm install -r $MODPATH/toast.apk >/dev/null 2>&1; then
+  ui_print "  - Toast helper installed"
+else
+  ui_print "  ! Toast helper not installed now; retried on next boot"
+fi
+
 set_perm_recursive $MODPATH 0 0 0755 0644
 set_perm $MODPATH/tune.sh 0 0 0755
 set_perm_recursive $D 0 0 0700 0600

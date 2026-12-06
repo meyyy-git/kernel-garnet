@@ -38,8 +38,11 @@
   .sw input:checked + span { background:var(--accent); } .sw input:checked + span:before { transform:translateX(18px); }
   button { background:var(--accent); color:#fff; border:0; border-radius:12px; padding:12px 16px; font-size:15px; font-weight:600; width:100%; }
   button.ghost { background:transparent; color:var(--accent); border:1px solid var(--line); }
-  .pkg { display:flex; align-items:center; gap:10px; padding:9px 2px; border-top:1px solid var(--line); word-break:break-all; }
+  .pkg { display:flex; align-items:center; gap:12px; padding:9px 2px; border-top:1px solid var(--line); }
   .pkg input { width:20px; height:20px; flex:none; }
+  .pkg img, .gicon { width:40px; height:40px; border-radius:10px; flex:none; background:var(--line); object-fit:cover; }
+  .pkg .nm { font-weight:600; } .pkg .id { color:var(--dim); font-size:12px; word-break:break-all; }
+  .pkg > div { flex:1; min-width:0; }
   pre { white-space:pre-wrap; word-break:break-word; font-size:12px; margin:0; color:var(--dim); max-height:60vh; overflow:auto; }
   nav { position:fixed; left:0; right:0; bottom:0; display:flex; background:var(--card); border-top:1px solid var(--line);
         padding-bottom:env(safe-area-inset-bottom); }
@@ -56,8 +59,11 @@
   <div class="card">
     <h2>Now</h2>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-      <div><div class="stat k" style="color:var(--dim);font-size:12px">Foreground game</div>
-           <div id="s-game" style="font-weight:600;word-break:break-all">–</div></div>
+      <div style="display:flex;align-items:center;gap:12px;min-width:0">
+        <img class="gicon" id="s-icon" alt="" style="display:none">
+        <div style="min-width:0"><div style="color:var(--dim);font-size:12px">Foreground game</div>
+          <div id="s-game" style="font-weight:600;word-break:break-word">–</div></div>
+      </div>
       <span class="pill t9" id="s-tier">–</span>
     </div>
     <div class="grid">
@@ -103,6 +109,8 @@
       <label class="sw"><input type="checkbox" data-k="IO"><span></span></label></div>
     <div class="row"><div>zram algorithm<div class="hint">Applied on next boot</div></div>
       <label class="sw"><input type="checkbox" data-k="ZRAM"><span></span></label></div>
+    <div class="row"><div>Toast when a game opens<div class="hint">"Equinox Tune · game mode on"</div></div>
+      <label class="sw"><input type="checkbox" data-k="TOAST"><span></span></label></div>
   </div>
   <div class="card">
     <h2>Game profile</h2>
@@ -174,7 +182,9 @@ async function refresh() {
   const s = kv(r.stdout);
   const [label, cls] = TIERS[s.tier] || ['–', 't9'];
   $('s-tier').textContent = label; $('s-tier').className = 'pill ' + cls;
-  $('s-game').textContent = s.game || 'none';
+  $('s-game').textContent = s.game ? (s.game_label || s.game) : 'none';
+  if (s.game) { $('s-icon').src = 'ksu://icon/' + s.game; $('s-icon').style.display = ''; }
+  else $('s-icon').style.display = 'none';
   $('s-batt').textContent = (s.battery / 10).toFixed(1) + ' °C';
   $('s-board').textContent = (s.board / 1000).toFixed(1) + ' °C';
   $('s-big').textContent = Math.round(s.big_cur / 1000) + ' / ' + Math.round(s.big_max / 1000);
@@ -187,22 +197,50 @@ async function refresh() {
 setInterval(() => { if ($('p-home').classList.contains('on')) refresh(); }, 2000);
 
 // Games
-let allPkgs = [], chosen = new Set();
+let allPkgs = [], chosen = new Set(), labels = {};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// App names come from the root manager (SukiSU/KernelSU WebUI API); older managers lack it,
+// and then the package name is shown instead.
+function managerApps() {
+  try {
+    const pm = typeof ksu.pm === 'function' ? ksu.pm() : null;
+    const list = JSON.parse((pm && pm.listPackages ? pm : ksu).listPackages('user'));
+    const info = JSON.parse((pm && pm.getPackagesInfo ? pm : ksu).getPackagesInfo(JSON.stringify(list)));
+    const out = {};
+    info.forEach(i => { if (i.packageName) out[i.packageName] = i.appLabel || i.packageName; });
+    return out;
+  } catch (e) { return null; }
+}
 async function loadGames() {
-  const [p, g] = await Promise.all([exec('pm list packages -3 | cut -d: -f2 | sort'), exec(`cat ${D}/games.txt`)]);
-  allPkgs = p.stdout.split('\n').map(s => s.trim()).filter(Boolean);
+  const g = await exec(`cat ${D}/games.txt`);
   chosen = new Set(g.stdout.split('\n').map(s => s.trim()).filter(Boolean));
-  // Games chosen earlier but no longer installed still count; keep them at the top.
+  const apps = managerApps();
+  if (apps) {
+    labels = apps;
+    allPkgs = Object.keys(apps);
+    // Daemon reads names from here for the toast and the status page. Base64 keeps any
+    // character in an app name out of the shell command.
+    const txt = allPkgs.map(p => `${p}=${apps[p].replace(/[\r\n]/g, ' ')}`).join('\n') + '\n';
+    const b64 = btoa(unescape(encodeURIComponent(txt)));
+    exec(`echo ${b64} | base64 -d > ${D}/labels.txt`);
+  } else {
+    const p = await exec('pm list packages -3 | cut -d: -f2 | sort');
+    allPkgs = p.stdout.split('\n').map(s => s.trim()).filter(Boolean);
+  }
+  // Games chosen earlier but no longer installed still count; keep them in the list.
   chosen.forEach(x => { if (!allPkgs.includes(x)) allPkgs.unshift(x); });
   drawGames();
 }
+const nameOf = p => labels[p] || p;
 function drawGames() {
   const q = $('q').value.toLowerCase();
-  const list = allPkgs.filter(p => p.toLowerCase().includes(q))
-    .sort((a, b) => (chosen.has(b) - chosen.has(a)) || a.localeCompare(b));
+  const list = allPkgs.filter(p => p.toLowerCase().includes(q) || nameOf(p).toLowerCase().includes(q))
+    .sort((a, b) => (chosen.has(b) - chosen.has(a)) || nameOf(a).localeCompare(nameOf(b)));
   $('pkgs').className = '';
   $('pkgs').innerHTML = list.map(p =>
-    `<label class="pkg"><input type="checkbox" value="${p}" ${chosen.has(p) ? 'checked' : ''}>${p}</label>`).join('')
+    `<label class="pkg"><img loading="lazy" alt="" src="ksu://icon/${esc(p)}" onerror="this.style.visibility='hidden'">
+      <div><div class="nm">${esc(nameOf(p))}</div><div class="id">${esc(p)}</div></div>
+      <input type="checkbox" value="${esc(p)}" ${chosen.has(p) ? 'checked' : ''}></label>`).join('')
     || '<div class="sub">No apps match</div>';
   $('pkgs').querySelectorAll('input').forEach(i => i.onchange = () => i.checked ? chosen.add(i.value) : chosen.delete(i.value));
 }
@@ -214,7 +252,7 @@ $('save-games').onclick = async () => {
 };
 
 // Settings
-const DEFAULTS = { BOOST: 1, THERMAL: 1, TOUCH: 1, IO: 1, ZRAM: 1, UCLAMP_MIN: 10, WARM_BATT: 440, WARM_BOARD: 49000,
+const DEFAULTS = { BOOST: 1, THERMAL: 1, TOUCH: 1, IO: 1, ZRAM: 1, TOAST: 1, UCLAMP_MIN: 10, WARM_BATT: 440, WARM_BOARD: 49000,
   HOT_BATT: 470, HOT_BOARD: 53000, BIG_CAP: 1900800, GPU_CAP: 3, IO_SCHED: 'adios', ZRAM_ALGO: 'lz4' };
 function fill(cfg) {
   document.querySelectorAll('[data-k]').forEach(el => {
@@ -255,6 +293,7 @@ $('reload-log').onclick = loadLog;
 
 exec("grep '^version=' /data/adb/modules/equinox_tune/module.prop | cut -d= -f2").then(r => { if (r.stdout) $('ver').textContent = 'garnet · ' + r.stdout.trim(); });
 refresh();
+loadGames();  // also refreshes labels.txt, so the toast and status show app names
 </script>
 </body>
 </html>

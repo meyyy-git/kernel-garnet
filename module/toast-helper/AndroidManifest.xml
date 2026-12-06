@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shows a short toast for Equinox Tune. A root shell cannot draw a toast; only an app can. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="id.equinox.tune"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
+
+    <application android:label="Equinox Tune" android:allowBackup="false" android:hasCode="true">
+        <!-- WRITE_SECURE_SETTINGS can only be held by shell, root and system: ordinary apps
+             cannot make this receiver show toasts. -->
+        <receiver android:name=".ToastReceiver"
+            android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS">
+            <intent-filter>
+                <action android:name="id.equinox.tune.TOAST" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>
