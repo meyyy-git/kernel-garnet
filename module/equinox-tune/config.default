@@ -1,0 +1,21 @@
+# Equinox Tune settings. Edited by the WebUI; values outside the safe range are clamped by the daemon.
+# 1 = on, 0 = off
+BOOST=1
+THERMAL=1
+TOUCH=1
+IO=1
+ZRAM=1
+# Game profile: minimum CPU utilisation clamp for the top app, percent (0-30)
+UCLAMP_MIN=10
+# Thermal tiers. Battery in deci-C (440 = 44.0 C), board in milli-C (49000 = 49 C)
+WARM_BATT=440
+WARM_BOARD=49000
+HOT_BATT=470
+HOT_BOARD=53000
+# Limits while "warm": big-core max frequency (kHz) and GPU max_pwrlevel (0 = 940 MHz, 3 = 734 MHz)
+BIG_CAP=1900800
+GPU_CAP=3
+# I/O scheduler for UFS (adios, bfq, mq-deadline, none)
+IO_SCHED=adios
+# zram compression algorithm (lz4, lzo-rle, zstd)
+ZRAM_ALGO=lz4

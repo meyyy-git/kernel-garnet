@@ -65,6 +65,18 @@ for q in /sys/block/sd*/queue; do echo adios > $q/scheduler; done
 
 This lasts until reboot. To keep it, run the same line from a boot script such as `/data/adb/service.d/adios.sh` once `sys.boot_completed` is `1`.
 
+## Equinox Tune (optional module)
+
+`module/equinox-tune` is an all-in-one root module for garnet that replaces Encore. Releases are tagged `tune-v*`.
+
+- **Game profile:** when a game from your list is in the foreground, the top app's minimum CPU clamp is raised.
+- **Tiered thermal control:** while gaming on battery, Xiaomi's `mi_thermald` is stopped. When it gets warm, the big cores and GPU are capped a little. When it gets hot, `mi_thermald` takes over again. It never touches kernel or chip thermal protection, and the thresholds have hard upper limits.
+- **Touch, I/O, zram:** pins the touch IRQ to the big cores, sets the I/O scheduler and sets the zram algorithm.
+- **WebUI:** live status, game list, settings and log, from the root manager.
+- **Safe mode:** if two boots in a row fail, the module disables itself.
+
+Disable Encore before using it. Settings and the game list are kept in `/data/adb/equinox_tune`.
+
 ## Kernel name and root detection
 
 The kernel reports itself as `5.10.x-android12-9-Equinox-r<build>`. Some apps look at this string. If you need it hidden, SUSFS can spoof it with its `set_uname` feature.
