@@ -15,6 +15,12 @@ GPU=/sys/class/kgsl/kgsl-3d0/max_pwrlevel
 TM=/sys/class/thermal/thermal_message
 UCLAMP=/dev/cpuctl/top-app/cpu.uclamp.min
 UC_SAVE=/dev/equinox_tune.uclamp
+# Board temperature from the quiet_therm skin sensor. thermal_message/board_sensor_temp is written by
+# mi_thermald, so it froze while Equinox Tune had mi_thermald stopped (7 Dec 2026).
+BOARD=$TM/board_sensor_temp
+for z in /sys/class/thermal/thermal_zone*; do
+  [ "$(cat $z/type 2>/dev/null)" = quiet_therm ] && { BOARD=$z/temp; break; }
+done
 
 log() {
   [ -f $LOG ] && [ "$(stat -c %s $LOG)" -gt 262144 ] && mv -f $LOG $LOG.1
@@ -170,7 +176,7 @@ main() {
     plugged=0
     [ "$(cat /sys/class/power_supply/usb/online)" = 1 ] && plugged=1
     case "$(cat /sys/class/power_supply/battery/status)" in Charging|Full) plugged=1 ;; esac
-    bt=$(cat /sys/class/power_supply/battery/temp); bd=$(cat $TM/board_sensor_temp)
+    bt=$(cat /sys/class/power_supply/battery/temp); bd=$(cat $BOARD)
     isgame=0; [ -n "$game" ] && isgame=1
     if [ "$THERMAL" = 1 ] && ! echo "$conf" | grep -q zixine_thermal; then
       s=$(decide $isgame $plugged "$bt" "$bd" $tier)
