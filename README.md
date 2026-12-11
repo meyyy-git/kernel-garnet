@@ -70,7 +70,7 @@ This lasts until reboot. To keep it, run the same line from a boot script such a
 `module/equinox-tune` is an all-in-one root module for garnet that replaces Encore. Releases are tagged `tune-v*`.
 
 - **Game profile:** when a game from your list is in the foreground, the top app's minimum CPU clamp is raised.
-- **Tiered thermal control:** while gaming on battery, Xiaomi's `mi_thermald` is stopped. When it gets warm, the big cores and GPU are capped a little. When it gets hot, `mi_thermald` takes over again. It never touches kernel or chip thermal protection, and the thresholds have hard upper limits.
+- **Tiered thermal control:** while gaming on battery, Xiaomi's `mi_thermald` is stopped. When it gets warm, the big cores and GPU are capped a little. When it gets hot, they are capped harder. `mi_thermald` only takes over again as an emergency, at battery 50 °C or board 55 °C. It never touches kernel or chip thermal protection, and the thresholds have hard upper limits.
 - **Touch, I/O, zram:** pins the touch IRQ to the big cores, sets the I/O scheduler and sets the zram algorithm.
 - **WebUI:** live status, game list, settings and log, from the root manager.
 - **Safe mode:** if two boots in a row fail, the module disables itself.

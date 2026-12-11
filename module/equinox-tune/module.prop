@@ -1,6 +1,6 @@
 id=equinox_tune
 name=Equinox Tune
-version=v1.2.2
-versionCode=122
+version=v1.3.0
+versionCode=130
 author=meyyy-git
 description=All-in-one game profile, tiered thermal control, touch, I/O and zram tuning for Redmi Note 13 Pro 5G (garnet). Replaces Encore.

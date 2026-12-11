@@ -36,7 +36,7 @@ clamp() {
 load_cfg() {
   BOOST=1 THERMAL=1 TOUCH=1 IO=1 ZRAM=1 TOAST=1 UCLAMP_MIN=10 NOLIMIT=0 CHARGE_NOLIMIT=0
   WARM_BATT=440 WARM_BOARD=49000 HOT_BATT=470 HOT_BOARD=53000
-  BIG_CAP=1900800 GPU_CAP=3 IO_SCHED=adios
+  BIG_CAP=1900800 GPU_CAP=3 HOT_BIG_CAP=1651200 HOT_GPU_CAP=4 IO_SCHED=adios
   [ -f $CFG ] && . $CFG
   # Safe ranges: the upper bounds keep the battery below ~48 C and the board below 55 C.
   UCLAMP_MIN=$(clamp "$UCLAMP_MIN" 0 30 10)
@@ -48,21 +48,27 @@ load_cfg() {
   BIG_CAP=$(clamp "$BIG_CAP" 1344000 9999999 1900800)
   # Only a frequency the hardware actually offers, otherwise the kernel rounds it unpredictably.
   grep -qw "$BIG_CAP" $P4/scaling_available_frequencies 2>/dev/null || BIG_CAP=1900800
+  # Hot caps are never looser than the warm caps.
+  HOT_GPU_CAP=$(clamp "$HOT_GPU_CAP" "$GPU_CAP" 6 4)
+  HOT_BIG_CAP=$(clamp "$HOT_BIG_CAP" 1190400 "$BIG_CAP" 1651200)
+  grep -qw "$HOT_BIG_CAP" $P4/scaling_available_frequencies 2>/dev/null || HOT_BIG_CAP=1651200
+  [ "$HOT_BIG_CAP" -gt "$BIG_CAP" ] && HOT_BIG_CAP=$BIG_CAP
 }
 
 # decide <game 0/1> <plugged 0/1> <batt deci-C> <board milli-C> <tier>  -> new tier
-#   0 cool (mi_thermald off, full speed), 1 warm (off, capped), 2 hot (mi_thermald on),
-#   9 normal (not gaming or charging: mi_thermald on). Hysteresis 1.5 C on the way down.
-#   CHARGE_NOLIMIT=1 treats charging like battery. NOLIMIT=1 skips warm/hot and keeps only an
-#   emergency: battery 50.0 C hands back to mi_thermald until it is below 47.0 C.
+#   0 cool (mi_thermald off, full speed), 1 warm (off, capped), 2 hot (off, capped harder),
+#   3 emergency (mi_thermald on), 9 normal (not gaming or charging: mi_thermald on).
+#   Hysteresis 1.5 C on the way down. Emergency at battery 50.0 C or board 55 C, held until
+#   battery < 47.0 C and board < 53 C. mi_thermald throttles to ~960 MHz, so it is the last resort.
+#   CHARGE_NOLIMIT=1 treats charging like battery. NOLIMIT=1 skips warm/hot, keeps the emergency.
 decide() {
   [ "$CHARGE_NOLIMIT" = 1 ] && set -- "$1" 0 "$3" "$4" "$5"
   if [ "$1" != 1 ] || [ "$2" = 1 ]; then echo 9; return; fi
-  if [ "$NOLIMIT" = 1 ]; then
-    if [ "$3" -ge 500 ] || { [ "$5" = 2 ] && [ "$3" -ge 470 ]; }; then echo 2; else echo 0; fi
-    return
+  if [ "$3" -ge 500 ] || [ "$4" -ge 55000 ] || { [ "$5" = 3 ] && { [ "$3" -ge 470 ] || [ "$4" -ge 53000 ]; }; }; then
+    echo 3; return
   fi
-  s=$5; [ "$s" = 9 ] && s=0
+  if [ "$NOLIMIT" = 1 ]; then echo 0; return; fi
+  s=$5; [ "$s" = 9 ] && s=0; [ "$s" = 3 ] && s=2
   if [ "$3" -ge "$HOT_BATT" ] || [ "$4" -ge "$HOT_BOARD" ]; then s=2
   elif [ "$s" = 2 ] && { [ "$3" -ge $((HOT_BATT - 15)) ] || [ "$4" -ge $((HOT_BOARD - 1500)) ]; }; then s=2
   elif [ "$3" -ge "$WARM_BATT" ] || [ "$4" -ge "$WARM_BOARD" ]; then s=1
@@ -189,17 +195,23 @@ main() {
 
     if [ "$s" != "$tier" ]; then
       case $s in
-        0|1)
-          { [ "$tier" = 9 ] || [ "$tier" = 2 ]; } && { stop mi_thermald; sleep 1; }
-          if [ "$s" = 0 ]; then limits "$FULL" 0; else limits "$BIG_CAP" "$GPU_CAP"; fi ;;
-        2|9)
-          { [ "$tier" = 0 ] || [ "$tier" = 1 ]; } && limits "$FULL" 0
+        0|1|2)
+          { [ "$tier" = 9 ] || [ "$tier" = 3 ]; } && { stop mi_thermald; sleep 1; }
+          case $s in
+            0) limits "$FULL" 0 ;;
+            1) limits "$BIG_CAP" "$GPU_CAP" ;;
+            2) limits "$HOT_BIG_CAP" "$HOT_GPU_CAP" ;;
+          esac ;;
+        3|9)
+          case $tier in 0|1|2) limits "$FULL" 0 ;; esac
           start mi_thermald ;;
       esac
       log "thermal: $tier -> $s battery=$bt board=$bd charging=$plugged"
       tier=$s
     elif [ "$s" = 1 ] && [ "$(cat $P4/scaling_max_freq)" != "$BIG_CAP" ]; then
-      limits "$BIG_CAP" "$GPU_CAP"  # something rewrote the cap; put it back
+      limits "$BIG_CAP" "$GPU_CAP"  # something rewrote the cap, or the setting changed; put it back
+    elif [ "$s" = 2 ] && [ "$(cat $P4/scaling_max_freq)" != "$HOT_BIG_CAP" ]; then
+      limits "$HOT_BIG_CAP" "$HOT_GPU_CAP"
     elif [ "$s" = 0 ] && [ "$(cat $P4/scaling_max_freq)" != "$FULL" ]; then
       limits "$FULL" 0
     fi
@@ -258,19 +270,24 @@ test)
   t 1 0 400 49500 0 1   # board 49.5 -> warm
   t 1 0 430 46000 1 1   # 43.0: still warm (hysteresis)
   t 1 0 420 46000 1 0   # 42.0 and board 46 -> cool
-  t 1 0 470 46000 1 2   # battery 47.0 -> hot
+  t 1 0 470 46000 1 2   # battery 47.0 -> hot (our own caps)
   t 1 0 400 53000 1 2   # board 53 -> hot
   t 1 0 460 46000 2 2   # 46.0: still hot (hysteresis)
   t 1 0 450 46000 2 1   # 45.0 -> back to warm
+  t 1 0 500 46000 2 3   # battery 50.0 -> emergency, mi_thermald
+  t 1 0 400 55000 2 3   # board 55 -> emergency
+  t 1 0 475 46000 3 3   # 47.5: emergency holds
+  t 1 0 400 53500 3 3   # board 53.5: emergency holds
+  t 1 0 465 46000 3 2   # 46.5 and board 46 -> hot, our caps again
   CHARGE_NOLIMIT=1
   t 1 1 400 44000 9 0   # charging treated as battery: cool
   t 1 1 450 44000 0 1   # charging, 45.0 -> warm
   t 0 1 400 44000 0 9   # not gaming: still normal
   NOLIMIT=1
   t 1 1 490 54000 1 0   # no limit: 49.0 / board 54 stays full speed
-  t 1 0 500 46000 0 2   # emergency at battery 50.0
-  t 1 0 480 46000 2 2   # 48.0: emergency holds
-  t 1 0 465 46000 2 0   # 46.5 -> full speed again
+  t 1 0 500 46000 0 3   # emergency at battery 50.0
+  t 1 0 480 46000 3 3   # 48.0: emergency holds
+  t 1 0 465 46000 3 0   # 46.5 -> full speed again
   CHARGE_NOLIMIT=0
   t 1 1 400 44000 0 9   # no limit alone still hands charging to mi_thermald
   c() { r=$(clamp "$1" "$2" "$3" "$4"); [ "$r" = "$5" ] && echo "ok   clamp $*" || { echo "FAIL clamp $* -> $r"; fail=1; }; }

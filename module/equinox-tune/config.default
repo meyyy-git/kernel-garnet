@@ -21,6 +21,9 @@ HOT_BOARD=53000
 # Limits while "warm": big-core max frequency (kHz) and GPU max_pwrlevel (0 = 940 MHz, 3 = 734 MHz)
 BIG_CAP=1900800
 GPU_CAP=3
+# Limits while "hot" (never looser than warm). mi_thermald only returns as an emergency at battery 50 C / board 55 C
+HOT_BIG_CAP=1651200
+HOT_GPU_CAP=4
 # I/O scheduler for UFS (adios, bfq, mq-deadline, none)
 IO_SCHED=adios
 # zram compression algorithm (lz4, lzo-rle, zstd)

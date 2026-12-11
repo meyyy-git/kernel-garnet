@@ -103,7 +103,7 @@
       <label class="sw"><input type="checkbox" data-k="BOOST"><span></span></label></div>
     <div class="row"><div>Thermal tiers<div class="hint">Off = Xiaomi thermal always in charge</div></div>
       <label class="sw"><input type="checkbox" data-k="THERMAL"><span></span></label></div>
-    <div class="row"><div>No limit<div class="hint" style="color:var(--hot)">Full speed in game whatever the temperature. Only battery 50 °C hands back to Xiaomi thermal</div></div>
+    <div class="row"><div>No limit<div class="hint" style="color:var(--hot)">Full speed in game whatever the temperature. Only battery 50 °C or board 55 °C hands back to Xiaomi thermal</div></div>
       <label class="sw"><input type="checkbox" data-k="NOLIMIT"><span></span></label></div>
     <div class="row"><div>Charging without limit<div class="hint" style="color:var(--hot)">Gaming while charging behaves like on battery. Hotter battery, faster wear</div></div>
       <label class="sw"><input type="checkbox" data-k="CHARGE_NOLIMIT"><span></span></label></div>
@@ -132,6 +132,12 @@
     <div class="row"><div>GPU cap when warm</div>
       <select data-k="GPU_CAP"><option value="0">940 MHz (none)</option><option value="1">875 MHz</option><option value="2">816 MHz</option>
         <option value="3">734 MHz</option><option value="4">650 MHz</option></select></div>
+    <div class="row"><div>Big-core cap when hot<div class="hint">Xiaomi thermal only returns at battery 50 °C or board 55 °C</div></div>
+      <select data-k="HOT_BIG_CAP"><option value="1900800">1901 MHz</option><option value="1651200">1651 MHz</option>
+        <option value="1497600">1498 MHz</option><option value="1344000">1344 MHz</option></select></div>
+    <div class="row"><div>GPU cap when hot</div>
+      <select data-k="HOT_GPU_CAP"><option value="3">734 MHz</option><option value="4">650 MHz</option><option value="5">600 MHz</option>
+        <option value="6">500 MHz</option></select></div>
   </div>
   <div class="card">
     <h2>Storage &amp; memory</h2>
@@ -177,14 +183,14 @@ document.querySelectorAll('nav a').forEach(a => a.onclick = e => {
 });
 
 // Status
-const TIERS = { '0': ['Cool', 't0'], '1': ['Warm', 't1'], '2': ['Hot', 't2'], '9': ['Normal', 't9'] };
+const TIERS = { '0': ['Cool', 't0'], '1': ['Warm', 't1'], '2': ['Hot', 't2'], '3': ['Emergency', 't2'], '9': ['Normal', 't9'] };
 async function refresh() {
   const r = await exec('cat /dev/equinox_tune.status 2>/dev/null');
   if (r.errno || !r.stdout) { $('s-upd').textContent = 'Daemon not running'; return; }
   const s = kv(r.stdout);
   const [label, cls] = TIERS[s.tier] || ['–', 't9'];
   $('s-tier').textContent = label + (s.nolimit === '1' ? ' · NO LIMIT' : '') + (s.charge_nolimit === '1' && s.charging === '1' ? ' · charge unlimited' : '');
-  $('s-tier').className = 'pill ' + (s.nolimit === '1' && s.tier !== '2' ? 't2' : cls);
+  $('s-tier').className = 'pill ' + (s.nolimit === '1' && s.tier !== '3' ? 't2' : cls);
   $('s-game').textContent = s.game ? (s.game_label || s.game) : 'none';
   if (s.game) { $('s-icon').src = 'ksu://icon/' + s.game; $('s-icon').style.display = ''; }
   else $('s-icon').style.display = 'none';
@@ -256,7 +262,7 @@ $('save-games').onclick = async () => {
 
 // Settings
 const DEFAULTS = { BOOST: 1, THERMAL: 1, TOUCH: 1, IO: 1, ZRAM: 1, TOAST: 1, NOLIMIT: 0, CHARGE_NOLIMIT: 0, UCLAMP_MIN: 10, WARM_BATT: 440, WARM_BOARD: 49000,
-  HOT_BATT: 470, HOT_BOARD: 53000, BIG_CAP: 1900800, GPU_CAP: 3, IO_SCHED: 'adios', ZRAM_ALGO: 'lz4' };
+  HOT_BATT: 470, HOT_BOARD: 53000, BIG_CAP: 1900800, GPU_CAP: 3, HOT_BIG_CAP: 1651200, HOT_GPU_CAP: 4, IO_SCHED: 'adios', ZRAM_ALGO: 'lz4' };
 function fill(cfg) {
   document.querySelectorAll('[data-k]').forEach(el => {
     const v = cfg[el.dataset.k] ?? DEFAULTS[el.dataset.k];
